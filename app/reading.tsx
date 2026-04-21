@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   StyleSheet,
   FlatList,
+  ScrollView,
   KeyboardAvoidingView,
   Platform,
   SafeAreaView,
@@ -24,12 +25,84 @@ import type { ReadingFormat } from '@/lib/prompts/reading_question';
 
 const API_URL = 'https://wispa-english-web.vercel.app/api/claude';
 
+// ─── Types ───────────────────────────────────────────
+
 type Message = {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   rawContent?: string;
 };
+
+type ParsedQuestion = {
+  number: number;
+  text: string;
+  choices: string[];
+  answer: number;
+};
+
+type ParsedProblem = {
+  passage: string;
+  questions: ParsedQuestion[];
+};
+
+// ─── Parser ──────────────────────────────────────────
+
+function parseQuestionData(raw: string): ParsedProblem | null {
+  const startMarker = '===QUESTION_DATA_START===';
+  const endMarker = '===QUESTION_DATA_END===';
+  const startIdx = raw.indexOf(startMarker);
+  const endIdx = raw.indexOf(endMarker);
+  if (startIdx === -1 || endIdx === -1 || endIdx <= startIdx) return null;
+
+  const block = raw.slice(startIdx + startMarker.length, endIdx).trim();
+
+  // Extract passage
+  const passageMarker = '===PASSAGE===';
+  const firstQuestionMarker = '===QUESTION===';
+  const passageStart = block.indexOf(passageMarker);
+  const firstQuestion = block.indexOf(firstQuestionMarker);
+  if (passageStart === -1 || firstQuestion === -1) return null;
+
+  const passage = block.slice(passageStart + passageMarker.length, firstQuestion).trim();
+
+  // Extract questions
+  const questionBlocks = block.split(firstQuestionMarker).slice(1); // skip before first marker
+  const questions: ParsedQuestion[] = [];
+
+  for (const qBlock of questionBlocks) {
+    const lines = qBlock.trim().split('\n').map(l => l.trim()).filter(l => l.length > 0);
+    if (lines.length < 6) continue; // number + text + 4 choices + answer
+
+    const number = parseInt(lines[0], 10);
+    if (isNaN(number)) continue;
+
+    const text = lines[1];
+    const choices: string[] = [];
+    let answer = 0;
+
+    for (let i = 2; i < lines.length; i++) {
+      const choiceMatch = lines[i].match(/^([1-4]):\s*(.+)$/);
+      if (choiceMatch) {
+        choices[parseInt(choiceMatch[1], 10) - 1] = choiceMatch[2];
+        continue;
+      }
+      const answerMatch = lines[i].match(/^ANSWER:\s*([1-4])$/);
+      if (answerMatch) {
+        answer = parseInt(answerMatch[1], 10);
+      }
+    }
+
+    if (choices.length === 4 && choices.every(c => c) && answer >= 1 && answer <= 4) {
+      questions.push({ number, text, choices, answer });
+    }
+  }
+
+  if (questions.length === 0) return null;
+  return { passage, questions };
+}
+
+// ─── Dot Animation ───────────────────────────────────
 
 function DotAnimation() {
   const dot1 = useRef(new Animated.Value(0.3)).current;
@@ -56,6 +129,14 @@ function DotAnimation() {
   );
 }
 
+// ─── Format label helper ─────────────────────────────
+
+function formatLabel(f: ReadingFormat): string {
+  return f === 'story' ? '物語' : f === 'email' ? 'Eメール' : '説明文';
+}
+
+// ─── Main Screen ─────────────────────────────────────
+
 export default function ReadingScreen() {
   const router = useRouter();
   const [readingFormat] = useState<ReadingFormat>(() => {
@@ -70,6 +151,13 @@ export default function ReadingScreen() {
   const inputRef = useRef<TextInput>(null);
   const xhrRef = useRef<XMLHttpRequest | null>(null);
   const hasGeneratedQuestion = useRef(false);
+
+  // Answering phase state
+  const [parsedProblem, setParsedProblem] = useState<ParsedProblem | null>(null);
+  const [currentQuestionIdx, setCurrentQuestionIdx] = useState(0);
+  const [userAnswers, setUserAnswers] = useState<Record<number, number>>({});
+  const [showPassage, setShowPassage] = useState(true);
+  const answeringDone = useRef(false);
 
   // Auto-generate question on mount
   useEffect(() => {
@@ -89,6 +177,7 @@ export default function ReadingScreen() {
 
   const updateLastMessage = useCallback((content: string) => {
     const display = content
+      .replace(/===QUESTION_DATA_START===[\s\S]*?===QUESTION_DATA_END===/g, '')
       .replace(/CHOICES:\s*\[.*?\]/g, '')
       .replace(/【参照教材[：:].*?】/g, '')
       .trim();
@@ -148,8 +237,16 @@ export default function ReadingScreen() {
         }
         setStreaming(false);
         xhrRef.current = null;
-        // Switch to dialogue phase after question is generated
-        setPhase('dialogue');
+
+        // Try to parse structured data
+        const parsed = parseQuestionData(accumulated);
+        if (parsed) {
+          setParsedProblem(parsed);
+          setPhase('question'); // stay in question phase for answering UI
+        } else {
+          // Fallback: no structured data, go straight to dialogue
+          setPhase('dialogue');
+        }
       }
     };
     xhr.onerror = () => {
@@ -158,14 +255,57 @@ export default function ReadingScreen() {
       xhrRef.current = null;
     };
     xhr.send(body);
-  }, [updateLastMessage]);
+  }, [readingFormat, updateLastMessage]);
+
+  // Handle choice selection during answering phase
+  const handleChoiceSelect = useCallback((questionNumber: number, choice: number) => {
+    setUserAnswers(prev => ({ ...prev, [questionNumber]: choice }));
+  }, []);
+
+  // Move to next question or trigger submission
+  const handleNextQuestion = useCallback(() => {
+    if (!parsedProblem) return;
+    const currentQ = parsedProblem.questions[currentQuestionIdx];
+    if (!userAnswers[currentQ.number]) return; // not answered yet
+
+    if (currentQuestionIdx < parsedProblem.questions.length - 1) {
+      setCurrentQuestionIdx(prev => prev + 1);
+    } else {
+      // All questions answered — submit to dialogue engine
+      submitAnswers();
+    }
+  }, [parsedProblem, currentQuestionIdx, userAnswers]);
+
+  const submitAnswers = useCallback(() => {
+    if (!parsedProblem || answeringDone.current) return;
+    answeringDone.current = true;
+
+    // Build answer string: "解答：(21)3, (22)1"
+    const answerParts = parsedProblem.questions.map(q => {
+      return `(${q.number})${userAnswers[q.number]}`;
+    });
+    const answerText = `解答：${answerParts.join(', ')}`;
+
+    // Include the question text + correct answers for the AI to grade
+    const contextParts = parsedProblem.questions.map(q => {
+      return `(${q.number}) 正解:${q.answer} 生徒の解答:${userAnswers[q.number]}`;
+    });
+    const contextText = `\n\n【採点データ（生徒には見えません）】\n${contextParts.join('\n')}`;
+
+    // Clear answering UI, switch to dialogue
+    setParsedProblem(null);
+    setPhase('dialogue');
+
+    // Send as user message
+    sendMessage(answerText + contextText);
+  }, [parsedProblem, userAnswers]);
 
   const sendMessage = useCallback(
     async (text: string) => {
       const trimmed = text.trim();
       if (!trimmed || streaming) return;
 
-      const systemPrompt = buildSystemPrompt('reading', phase, readingFormat);
+      const systemPrompt = buildSystemPrompt('reading', 'dialogue', readingFormat);
       const userMsg: Message = { id: Date.now().toString(), role: 'user', content: trimmed };
       const assistantMsg: Message = { id: (Date.now() + 1).toString(), role: 'assistant', content: '', rawContent: '' };
       const updatedMessages = [...messages, userMsg];
@@ -263,16 +403,18 @@ export default function ReadingScreen() {
 
       doRequest();
     },
-    [messages, streaming, phase, updateLastMessage],
+    [messages, streaming, readingFormat, updateLastMessage],
   );
 
   const renderMessage = useCallback(
     ({ item, index }: { item: Message; index: number }) => {
       if (item.role === 'user') {
+        // Hide the grading context data from display
+        const displayContent = item.content.replace(/\n\n【採点データ（生徒には見えません）】[\s\S]*$/, '');
         return (
           <View style={st.userRow}>
             <View style={st.userBubble}>
-              <Text selectable style={st.userText}>{item.content}</Text>
+              <Text selectable style={st.userText}>{displayContent}</Text>
             </View>
           </View>
         );
@@ -293,19 +435,109 @@ export default function ReadingScreen() {
     [messages.length, streaming],
   );
 
+  // ─── Answering Phase UI ──────────────────────────────
+
+  if (parsedProblem && phase === 'question' && !streaming) {
+    const q = parsedProblem.questions[currentQuestionIdx];
+    const totalQ = parsedProblem.questions.length;
+    const selectedChoice = userAnswers[q.number];
+    const isLastQuestion = currentQuestionIdx === totalQ - 1;
+
+    return (
+      <SafeAreaView style={st.safe}>
+        <View style={st.header}>
+          <TouchableOpacity onPress={() => router.back()} style={st.backBtn}>
+            <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
+          </TouchableOpacity>
+          <Text style={st.headerTitle}>長文読解（{formatLabel(readingFormat)}）</Text>
+          <View style={st.phaseTag}>
+            <Text style={st.phaseTagText}>問 {currentQuestionIdx + 1}/{totalQ}</Text>
+          </View>
+        </View>
+
+        <ScrollView style={st.answerContainer} contentContainerStyle={st.answerContent}>
+          {/* Passage toggle */}
+          <TouchableOpacity
+            style={st.passageToggle}
+            onPress={() => setShowPassage(prev => !prev)}
+            activeOpacity={0.7}
+          >
+            <Ionicons name={showPassage ? 'chevron-up' : 'chevron-down'} size={18} color={WispaColors.blue} />
+            <Text style={st.passageToggleText}>
+              {showPassage ? '本文を閉じる' : '本文を開く'}
+            </Text>
+          </TouchableOpacity>
+
+          {showPassage && (
+            <View style={st.passageBox}>
+              <Text selectable style={st.passageText}>{parsedProblem.passage}</Text>
+            </View>
+          )}
+
+          {/* Question */}
+          <View style={st.questionBox}>
+            <Text style={st.questionNumber}>({q.number})</Text>
+            <Text style={st.questionText}>{q.text}</Text>
+          </View>
+
+          {/* Choices */}
+          {q.choices.map((choice, idx) => {
+            const choiceNum = idx + 1;
+            const isSelected = selectedChoice === choiceNum;
+            return (
+              <TouchableOpacity
+                key={choiceNum}
+                style={[st.choiceBtn, isSelected && st.choiceBtnSelected]}
+                onPress={() => handleChoiceSelect(q.number, choiceNum)}
+                activeOpacity={0.7}
+              >
+                <View style={[st.choiceNumber, isSelected && st.choiceNumberSelected]}>
+                  <Text style={[st.choiceNumberText, isSelected && st.choiceNumberTextSelected]}>
+                    {choiceNum}
+                  </Text>
+                </View>
+                <Text style={[st.choiceText, isSelected && st.choiceTextSelected]}>
+                  {choice}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+
+          {/* Next / Submit button */}
+          <TouchableOpacity
+            style={[st.nextBtn, !selectedChoice && st.nextBtnDisabled]}
+            onPress={handleNextQuestion}
+            disabled={!selectedChoice}
+            activeOpacity={0.7}
+          >
+            <Text style={st.nextBtnText}>
+              {isLastQuestion ? '答え合わせ' : '次の問題へ'}
+            </Text>
+            <Ionicons
+              name={isLastQuestion ? 'checkmark-circle' : 'arrow-forward'}
+              size={20}
+              color="#FFFFFF"
+            />
+          </TouchableOpacity>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
+  // ─── Generating / Dialogue Phase UI ────────────────
+
+  const phaseLabel = phase === 'question' ? '出題中...'
+    : parsedProblem ? '解答中' : '対話中';
+
   return (
     <SafeAreaView style={st.safe}>
       <View style={st.header}>
         <TouchableOpacity onPress={() => router.back()} style={st.backBtn}>
           <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
         </TouchableOpacity>
-        <Text style={st.headerTitle}>
-          長文読解（{readingFormat === 'story' ? '物語' : readingFormat === 'email' ? 'Eメール' : '説明文'}）
-        </Text>
+        <Text style={st.headerTitle}>長文読解（{formatLabel(readingFormat)}）</Text>
         <View style={st.phaseTag}>
-          <Text style={st.phaseTagText}>
-            {phase === 'question' ? '出題中...' : '対話中'}
-          </Text>
+          <Text style={st.phaseTagText}>{phaseLabel}</Text>
         </View>
       </View>
 
@@ -324,38 +556,42 @@ export default function ReadingScreen() {
           onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: true })}
         />
 
-        <View style={st.inputBar}>
-          <TextInput
-            ref={inputRef}
-            style={st.input}
-            value={input}
-            onChangeText={setInput}
-            placeholder={phase === 'question' ? '問題を生成中...' : '解答を入力...'}
-            placeholderTextColor={WispaColors.muted}
-            multiline
-            maxLength={2000}
-            editable={!streaming}
-            blurOnSubmit={false}
-          />
-          {streaming ? (
-            <TouchableOpacity style={st.stopBtn} onPress={stopGeneration} activeOpacity={0.7}>
-              <Ionicons name="stop" size={18} color="#FFFFFF" />
-            </TouchableOpacity>
-          ) : (
-            <TouchableOpacity
-              style={[st.sendBtn, !input.trim() && st.sendBtnDisabled]}
-              onPress={() => sendMessage(input)}
-              disabled={!input.trim()}
-              activeOpacity={0.7}
-            >
-              <Ionicons name="arrow-up" size={20} color="#111" />
-            </TouchableOpacity>
-          )}
-        </View>
+        {phase === 'dialogue' && (
+          <View style={st.inputBar}>
+            <TextInput
+              ref={inputRef}
+              style={st.input}
+              value={input}
+              onChangeText={setInput}
+              placeholder="メッセージを入力..."
+              placeholderTextColor={WispaColors.muted}
+              multiline
+              maxLength={2000}
+              editable={!streaming}
+              blurOnSubmit={false}
+            />
+            {streaming ? (
+              <TouchableOpacity style={st.stopBtn} onPress={stopGeneration} activeOpacity={0.7}>
+                <Ionicons name="stop" size={18} color="#FFFFFF" />
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity
+                style={[st.sendBtn, !input.trim() && st.sendBtnDisabled]}
+                onPress={() => sendMessage(input)}
+                disabled={!input.trim()}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="arrow-up" size={20} color="#111" />
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
+
+// ─── Styles ──────────────────────────────────────────
 
 const st = StyleSheet.create({
   safe: { flex: 1, backgroundColor: WispaColors.blue },
@@ -377,6 +613,7 @@ const st = StyleSheet.create({
   },
   phaseTagText: { color: '#FFFFFF', fontSize: 12, fontWeight: '600' },
 
+  // Chat styles
   messageList: { flex: 1, backgroundColor: WispaColors.blueBg },
   messageContent: { padding: 12, paddingBottom: 4, flexGrow: 1 },
 
@@ -420,5 +657,114 @@ const st = StyleSheet.create({
   stopBtn: {
     width: 38, height: 38, borderRadius: 19,
     backgroundColor: '#FF4444', alignItems: 'center', justifyContent: 'center',
+  },
+
+  // Answering phase styles
+  answerContainer: { flex: 1, backgroundColor: WispaColors.blueBg },
+  answerContent: { padding: 16, paddingBottom: 40 },
+
+  passageToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 8,
+  },
+  passageToggleText: {
+    color: WispaColors.blue,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  passageBox: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 20,
+    borderWidth: 0.5,
+    borderColor: WispaColors.border,
+  },
+  passageText: {
+    color: WispaColors.text,
+    fontSize: 15,
+    lineHeight: 24,
+  },
+
+  questionBox: {
+    marginBottom: 16,
+  },
+  questionNumber: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: WispaColors.blue,
+    marginBottom: 4,
+  },
+  questionText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: WispaColors.text,
+    lineHeight: 24,
+  },
+
+  choiceBtn: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1.5,
+    borderColor: WispaColors.border,
+  },
+  choiceBtnSelected: {
+    borderColor: WispaColors.blue,
+    backgroundColor: '#EEF1FF',
+  },
+  choiceNumber: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  choiceNumberSelected: {
+    backgroundColor: WispaColors.blue,
+  },
+  choiceNumberText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#64748B',
+  },
+  choiceNumberTextSelected: {
+    color: '#FFFFFF',
+  },
+  choiceText: {
+    flex: 1,
+    fontSize: 15,
+    color: WispaColors.text,
+    lineHeight: 22,
+  },
+  choiceTextSelected: {
+    color: WispaColors.blue,
+    fontWeight: '600',
+  },
+
+  nextBtn: {
+    backgroundColor: WispaColors.blue,
+    borderRadius: 12,
+    paddingVertical: 14,
+    marginTop: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  nextBtnDisabled: {
+    opacity: 0.4,
+  },
+  nextBtnText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
   },
 });
