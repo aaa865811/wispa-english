@@ -24,18 +24,9 @@ export default function TabLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: 'ホーム',
+          title: '英検対策',
           tabBarIcon: ({ color }) => (
-            <Ionicons name="home-outline" size={24} color={color} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="materials"
-        options={{
-          title: '教材',
-          tabBarIcon: ({ color }) => (
-            <Ionicons name="book-outline" size={24} color={color} />
+            <Ionicons name="school-outline" size={24} color={color} />
           ),
         }}
       />
