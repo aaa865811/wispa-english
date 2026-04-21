@@ -29,7 +29,7 @@ export default function InviteScreen() {
 
     setLoading(true);
     try {
-      const res = await fetch('https://wispa-ten.vercel.app/api/invite', {
+      const res = await fetch('https://wispa-english-web.vercel.app/api/invite', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code: trimmed }),
@@ -44,6 +44,8 @@ export default function InviteScreen() {
 
       await AsyncStorage.setItem(INVITE_CODE_KEY, trimmed);
       if (data.courseId) await AsyncStorage.setItem('wispa_course_id', data.courseId);
+      // TODO: 英検版では現在未使用。将来的に英検準2級/2級のコース切り替えで活用予定。
+      //       それまでは AsyncStorage に保存するだけで読み取り側はない。
       if (data.courseName) await AsyncStorage.setItem('wispa_course_name', data.courseName);
       if (data.userName) await AsyncStorage.setItem('wispa_user_name', data.userName);
       console.log('[Invite] courseId:', data.courseId, 'courseName:', data.courseName);

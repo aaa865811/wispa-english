@@ -8,13 +8,9 @@ import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const STORAGE_KEY = 'wispa_profile';
-const COURSES = ['簿記3級', '簿記2級', '税理士', 'USCPA REG', '公認会計士'];
-
 export default function ProfileScreen() {
   const router = useRouter();
   const [name, setName] = useState('');
-  const [course, setCourse] = useState('');
-  const [inviteCourse, setInviteCourse] = useState('');
   const [hobby, setHobby] = useState('');
 
   useEffect(() => {
@@ -22,15 +18,9 @@ export default function ProfileScreen() {
       // Load profile
       const raw = await AsyncStorage.getItem(STORAGE_KEY);
       if (raw) {
-        try { const d = JSON.parse(raw); setName(d.name || ''); setCourse(d.course || ''); } catch {}
+        try { const d = JSON.parse(raw); setName(d.name || ''); } catch {}
       }
-      // Load invite-code course (takes priority)
-      const courseName = await AsyncStorage.getItem('wispa_course_name');
       const userName = await AsyncStorage.getItem('wispa_user_name');
-      if (courseName) {
-        setInviteCourse(courseName);
-        setCourse(courseName);
-      }
       if (userName && !name) setName(userName);
       const storedHobby = await AsyncStorage.getItem('wispa_hobby');
       if (storedHobby) setHobby(storedHobby);
@@ -38,14 +28,12 @@ export default function ProfileScreen() {
   }, []);
 
   const handleSave = async () => {
-    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ name, course }));
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ name }));
     if (name) await AsyncStorage.setItem('wispa_user_name', name);
     await AsyncStorage.setItem('wispa_hobby', hobby);
     Alert.alert('保存しました');
     router.back();
   };
-
-  const isCourseLocked = !!inviteCourse;
 
   return (
     <SafeAreaView style={s.safe}>
@@ -66,32 +54,6 @@ export default function ProfileScreen() {
           placeholder="名前を入力"
           placeholderTextColor="#94A3B8"
         />
-
-        <Text style={[s.label, { marginTop: 20 }]}>学習コース</Text>
-
-        {isCourseLocked ? (
-          <View style={s.lockedCourse}>
-            <View style={s.lockedRow}>
-              <Ionicons name="lock-closed" size={14} color="#1A3EBF" />
-              <Text style={s.lockedName}>{inviteCourse}</Text>
-            </View>
-            <Text style={s.lockedHint}>招待コードで設定済み</Text>
-          </View>
-        ) : (
-          <View style={s.options}>
-            {COURSES.map((c) => (
-              <TouchableOpacity
-                key={c}
-                style={[s.option, course === c && s.optionActive]}
-                onPress={() => setCourse(c)}
-                activeOpacity={0.7}
-              >
-                <Text style={[s.optionText, course === c && s.optionTextActive]}>{c}</Text>
-                {course === c && <Ionicons name="checkmark-circle" size={18} color="#1A3EBF" />}
-              </TouchableOpacity>
-            ))}
-          </View>
-        )}
 
         <Text style={[s.label, { marginTop: 20 }]}>趣味・興味</Text>
         <TextInput
@@ -129,26 +91,6 @@ const s = StyleSheet.create({
     fontSize: 15, color: '#1A2566',
     borderWidth: 0.5, borderColor: '#E8ECFF',
   },
-  // Locked course (set by invite code)
-  lockedCourse: {
-    backgroundColor: '#EEF1FF', borderRadius: 10, padding: 14,
-    borderWidth: 1, borderColor: '#1A3EBF',
-  },
-  lockedRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-  },
-  lockedName: { fontSize: 15, fontWeight: '600', color: '#1A2566' },
-  lockedHint: { fontSize: 11, color: '#94A3B8', marginTop: 4 },
-  // Selectable options
-  options: { gap: 6 },
-  option: {
-    backgroundColor: '#FFFFFF', borderRadius: 10, padding: 12,
-    borderWidth: 1, borderColor: '#E8ECFF',
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-  },
-  optionActive: { backgroundColor: '#EEF1FF', borderColor: '#1A3EBF' },
-  optionText: { fontSize: 14, color: '#64748B' },
-  optionTextActive: { color: '#1A2566', fontWeight: '600' },
   saveBtn: {
     backgroundColor: '#1A3EBF', borderRadius: 10, paddingVertical: 14,
     alignItems: 'center', marginTop: 24,
