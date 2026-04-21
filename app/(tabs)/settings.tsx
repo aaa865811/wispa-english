@@ -58,15 +58,6 @@ export default function SettingsScreen() {
           </View>
           <Ionicons name="chevron-forward" size={16} color="#CBD5E1" />
         </TouchableOpacity>
-        <TouchableOpacity style={st.item} onPress={() => router.push('/teacher-time')} activeOpacity={0.7}>
-          <View style={[st.icon, { backgroundColor: '#FFFDE7' }]}>
-            <Ionicons name="timer-outline" size={15} color="#92400E" />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={st.label}>先生モード時間</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={16} color="#CBD5E1" />
-        </TouchableOpacity>
         <View style={st.item}>
           <View style={[st.icon, { backgroundColor: '#EEF1FF' }]}>
             <Ionicons name="analytics-outline" size={15} color={WispaColors.blue} />

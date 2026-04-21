@@ -13,7 +13,7 @@ function RootNavigator() {
   useEffect(() => {
     if (!isReady) return;
 
-    const inApp = segments[0] === '(tabs)' || segments[0] === 'teacher' || segments[0] === 'profile' || segments[0] === 'interests' || segments[0] === 'teacher-time';
+    const inApp = segments[0] === '(tabs)' || segments[0] === 'profile' || segments[0] === 'interests';
 
     if (!hasInviteCode && inApp) {
       router.replace('/invite');
@@ -29,10 +29,8 @@ function RootNavigator() {
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="invite" />
         <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="teacher" options={{ animation: 'slide_from_bottom' }} />
         <Stack.Screen name="profile" options={{ animation: 'slide_from_right' }} />
         <Stack.Screen name="interests" options={{ animation: 'slide_from_right' }} />
-        <Stack.Screen name="teacher-time" options={{ animation: 'slide_from_right' }} />
       </Stack>
       <StatusBar style="light" />
     </>
