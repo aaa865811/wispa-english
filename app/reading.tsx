@@ -9,15 +9,16 @@ import {
   ScrollView,
   KeyboardAvoidingView,
   Platform,
-  SafeAreaView,
   Animated,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { WispaColors } from '@/constants/wispa';
 import {
   buildSystemPrompt,
   parseSSE,
+  createSSEParser,
   stripMarkdown,
   type Phase,
 } from '@/lib/chatEngine';
@@ -208,6 +209,7 @@ export default function ReadingScreen() {
     xhrRef.current = xhr;
     let accumulated = '';
     let lastLen = 0;
+    const sseParser = createSSEParser();
 
     xhr.open('POST', API_URL);
     xhr.setRequestHeader('Content-Type', 'application/json');
@@ -219,7 +221,7 @@ export default function ReadingScreen() {
           const nd = xhr.responseText.slice(lastLen);
           lastLen = xhr.responseText.length;
           if (nd) {
-            const s = parseSSE(nd);
+            const s = sseParser(nd);
             if (s.length) {
               accumulated += s.join('');
               updateLastMessage(accumulated);
@@ -340,6 +342,7 @@ export default function ReadingScreen() {
         xhrRef.current = xhr;
         let lastLen = 0;
         accumulated = '';
+        const sseParser = createSSEParser();
 
         xhr.open('POST', API_URL);
         xhr.setRequestHeader('Content-Type', 'application/json');
@@ -356,7 +359,7 @@ export default function ReadingScreen() {
               const nd = xhr.responseText.slice(lastLen);
               lastLen = xhr.responseText.length;
               if (nd) {
-                const s = parseSSE(nd);
+                const s = sseParser(nd);
                 if (s.length) {
                   accumulated += s.join('');
                   updateLastMessage(accumulated);

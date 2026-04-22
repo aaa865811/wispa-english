@@ -1,6 +1,7 @@
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '@/contexts/auth';
 import { ProjectsProvider } from '@/contexts/projects';
 import 'react-native-reanimated';
@@ -39,10 +40,12 @@ function RootNavigator() {
 
 export default function RootLayout() {
   return (
-    <AuthProvider>
-      <ProjectsProvider>
-        <RootNavigator />
-      </ProjectsProvider>
-    </AuthProvider>
+    <SafeAreaProvider>
+      <AuthProvider>
+        <ProjectsProvider>
+          <RootNavigator />
+        </ProjectsProvider>
+      </AuthProvider>
+    </SafeAreaProvider>
   );
 }

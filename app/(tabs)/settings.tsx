@@ -1,4 +1,5 @@
-import { View, Text, StyleSheet, SafeAreaView, ScrollView, TouchableOpacity, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { WispaColors } from '@/constants/wispa';
 import { WispaHeader } from '@/components/wispa-header';
 import { useAuth } from '@/contexts/auth';

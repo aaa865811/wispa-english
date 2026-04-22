@@ -38,6 +38,33 @@ export function parseSSE(raw: string): string[] {
   return sentences;
 }
 
+/**
+ * Stateful SSE parser that buffers incomplete lines across chunks.
+ * Call parser(chunk) for each new chunk; it returns parsed delta strings.
+ */
+export function createSSEParser(): (chunk: string) => string[] {
+  let lineBuffer = '';
+  return (chunk: string): string[] => {
+    const results: string[] = [];
+    const text = lineBuffer + chunk;
+    const lines = text.split('\n');
+    // Last element may be incomplete — keep it for next call
+    lineBuffer = lines.pop() ?? '';
+    for (const line of lines) {
+      if (!line.startsWith('data: ')) continue;
+      const data = line.slice(6).trim();
+      if (!data || data === '[DONE]') continue;
+      try {
+        const p = JSON.parse(data);
+        const rawDelta = typeof p.delta === 'string' ? p.delta : p.delta?.text;
+        const t = p.sentence ?? rawDelta ?? p.choices?.[0]?.delta?.content ?? p.text ?? p.content ?? '';
+        if (t) results.push(t);
+      } catch { /* skip */ }
+    }
+    return results;
+  };
+}
+
 export type ChatMessage = { role: 'user' | 'assistant'; content: string };
 
 export async function callChatAPI(

@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
-  SafeAreaView, ScrollView, Platform, Alert,
+  ScrollView, Alert,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -78,7 +79,6 @@ const s = StyleSheet.create({
   header: {
     backgroundColor: '#1A3EBF',
     paddingHorizontal: 16,
-    paddingTop: Platform.OS === 'android' ? 40 : 8,
     paddingBottom: 12,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
   },
